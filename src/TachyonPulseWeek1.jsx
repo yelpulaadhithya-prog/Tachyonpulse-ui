@@ -17,6 +17,7 @@
  *   in src/main.jsx:  import App from "./TachyonPulseWeek1.jsx"
  *   npm run dev
  *
+ * Backend: see ./backend (simulator.py, attach_engine.py, control_server.py).
  * Expected backend contract (change CONFIG below to match yours):
  *   GET  /api/processes                 -> [{ pid, name, cmd }]
  *   POST /api/attach     {pid}          -> { ok, pid }
@@ -119,7 +120,10 @@ function useMetricsStream(workload, attachedPid) {
       }, 2000);
       ws.onopen = () => { clearTimeout(fallback); setMode("live"); };
       ws.onmessage = (e) => {
-        try { push(JSON.parse(e.data)); } catch { /* ignore malformed frame */ }
+        try {
+          const d = JSON.parse(e.data);
+          if (typeof d.cpu === "number") push(d);
+        } catch { /* ignore malformed frame */ }
       };
       ws.onerror = () => { clearTimeout(fallback); if (!closed && !mockTimer) startMock(); };
       ws.onclose = () => { if (!closed && !mockTimer) startMock(); };
@@ -330,6 +334,14 @@ function StackViewer({ latest }) {
           <button className="btn" onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause"}</button>
         </div>
       </div>
+      {snap?.source && snap.source !== "none" && (
+        <p className="hint">
+          Source: {snap.source === "tachyon"
+            ? "Tachyon (profiling.sampling, Python 3.15)"
+            : "in-process fallback (Tachyon needs Python 3.15)"}
+        </p>
+      )}
+      {snap?.error && <p className="error" role="alert">{snap.error}</p>}
       {!snap && <p className="hint">Waiting for the first sample. Attach to a process to begin.</p>}
       <div className="stacks">
         {items?.map((t) => (
@@ -337,7 +349,7 @@ function StackViewer({ latest }) {
             <div className="stack-name">{t.name}</div>
             <pre className="mono">
               {t.frames.map((f, i) => (
-                <div key={i} className={f.includes("blocking") ? "frame hot" : "frame"}>{f}</div>
+                <div key={i} className={(f.includes("blocking") || f.includes("parse_report_payload")) ? "frame hot" : "frame"}>{f}</div>
               ))}
             </pre>
           </div>
@@ -350,6 +362,7 @@ function StackViewer({ latest }) {
 /* ---------------------------------- App ---------------------------------- */
 export default function TachyonPulseWeek1() {
   const [attachedPid, setAttachedPid] = useState(null);
+  const [dark, setDark] = useState(false);
   const [workload, setWorkload] = useState({
     memory_leak: { enabled: false, intensity: 2 },
     cpu_spike: { enabled: false, intensity: 2 },
@@ -367,18 +380,28 @@ export default function TachyonPulseWeek1() {
   const modeLabel = { connecting: "Connecting…", live: "Live stream", mock: "Demo data (no backend)" }[mode];
 
   return (
-    <div className="tp">
+    <div className={dark ? "tp dark" : "tp"}>
       <style>{CSS}</style>
       <header className="top">
-        <div>
-          <h1>TachyonPulse</h1>
-          <p className="hint">Attach to a live Python process and see what is slowing it down.</p>
+        <div className="brand">
+          <svg className="logo" viewBox="0 0 40 40" aria-hidden="true">
+            <rect width="40" height="40" rx="10" fill="rgba(255,255,255,.16)" />
+            <polyline points="5,22 13,22 17,10 23,32 27,22 35,22" fill="none" stroke="#fff"
+              strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <div>
+            <h1>TachyonPulse</h1>
+            <p className="hint">Attach to a live Python process and see what is slowing it down.</p>
+          </div>
         </div>
         <div className="status">
           <span className={`dot ${mode}`} />
           <span>{modeLabel}</span>
           <span className="sep" />
           <span>{attachedPid ? <>Attached to PID <b className="mono">{attachedPid}</b></> : "Not attached"}</span>
+          <button className="btn theme" onClick={() => setDark((d) => !d)} aria-pressed={dark}>
+            {dark ? "Light mode" : "Dark mode"}
+          </button>
         </div>
       </header>
 
@@ -420,66 +443,99 @@ export default function TachyonPulseWeek1() {
 /* --------------------------------- Styles -------------------------------- */
 const CSS = `
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
-.tp{--bg:#E8EBEE;--panel:#F8F9FA;--ink:#1B2733;--muted:#5B6874;--line:#CBD2D9;--teal:#0E7C86;--red:#C0392B;--amber:#B8680A;
-  font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;padding:24px;box-sizing:border-box}
+.tp{--bg:#ECEEF7;--panel:#FAFBFF;--card:#FFFFFF;--ink:#1E2340;--muted:#646B8A;--line:#D9DDEE;
+  --brand:#4338D8;--teal:#0E7C86;--red:#C0392B;--amber:#B8680A;--shadow:0 1px 2px rgba(30,35,64,.06),0 6px 18px rgba(30,35,64,.06);
+  font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;padding:24px;box-sizing:border-box;transition:background .2s,color .2s}
+.tp.dark{--bg:#10132B;--panel:#1A1E40;--card:#232850;--ink:#E8EAFB;--muted:#A0A7CF;--line:#343A6B;
+  --brand:#9EA2FF;--teal:#3CC4CF;--red:#FF7B6B;--amber:#F2A93B;--shadow:0 6px 18px rgba(0,0,0,.35)}
 .tp *{box-sizing:border-box}
 .tp .mono{font-family:'JetBrains Mono',ui-monospace,Consolas,monospace}
-.tp h1{margin:0;font-size:28px;font-weight:600;letter-spacing:-.01em}
+.tp h1{margin:0;font-size:30px;font-weight:600;letter-spacing:-.02em;color:#fff}
 .tp h2{margin:0 0 4px;font-size:17px;font-weight:600}
 .tp .hint{color:var(--muted);font-size:13px;margin:2px 0 12px}
-.tp .top{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;max-width:1180px;margin:0 auto 20px}
-.tp .status{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
-.tp .sep{width:1px;height:14px;background:var(--line)}
-.tp .dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
-.tp .dot.live{background:var(--teal)} .tp .dot.mock{background:var(--amber)}
+
+/* banner */
+.tp .top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;max-width:1180px;margin:0 auto 18px;
+  padding:22px 26px;border-radius:12px;color:#fff;box-shadow:var(--shadow);
+  background:linear-gradient(115deg,#26298F 0%,#4338D8 52%,#0E7C86 100%)}
+.tp .top .hint{color:rgba(255,255,255,.82);margin:4px 0 0}
+.tp .brand{display:flex;align-items:center;gap:14px}
+.tp .logo{width:46px;height:46px;flex:none}
+.tp .status{display:flex;align-items:center;gap:10px;font-size:13px;color:rgba(255,255,255,.9);flex-wrap:wrap}
+.tp .status b{color:#fff}
+.tp .sep{width:1px;height:16px;background:rgba(255,255,255,.35)}
+.tp .dot{width:10px;height:10px;border-radius:50%;background:#C9CCE8}
+.tp .dot.live{background:#4FE3A2;animation:tp-pulse 1.8s ease-out infinite}
+.tp .dot.mock{background:#FFC857}
+@keyframes tp-pulse{0%{box-shadow:0 0 0 0 rgba(79,227,162,.7)}100%{box-shadow:0 0 0 10px rgba(79,227,162,0)}}
+.tp .btn.theme{background:rgba(255,255,255,.16);color:#fff;border-color:rgba(255,255,255,.4)}
+.tp .btn.theme:hover{background:rgba(255,255,255,.28);border-color:#fff}
+
+/* layout + panels */
 .tp .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:1180px;margin:0 auto}
-.tp .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:18px}
+.tp .panel{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--brand);border-radius:10px;padding:18px 20px;box-shadow:var(--shadow)}
 .tp .wide{grid-column:1 / -1}
 .tp .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .tp .between{justify-content:space-between}
-.tp .input{flex:1;min-width:140px;padding:9px 10px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--ink);font-size:14px}
-.tp .btn{padding:8px 14px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
-.tp .btn:hover{border-color:var(--ink)}
-.tp .btn.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+/* controls */
+.tp .input{flex:1;min-width:140px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:14px}
+.tp .btn{padding:8px 15px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;font-size:13px;cursor:pointer;transition:border-color .15s,background .15s}
+.tp .btn:hover{border-color:var(--brand)}
+.tp .btn.primary{background:var(--brand);color:#fff;border-color:var(--brand)}
+.tp.dark .btn.primary{color:#10132B}
+.tp .btn.primary:hover{filter:brightness(1.1)}
 .tp .btn:disabled{opacity:.5;cursor:default}
-.tp button:focus-visible,.tp input:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.tp button:focus-visible,.tp input:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .tp .error{color:var(--red);font-size:13px;margin:8px 0 0}
+
+/* process list */
 .tp .proc-list{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px}
-.tp .proc{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:4px;background:#fff}
-.tp .proc.active{border-color:var(--teal);box-shadow:inset 3px 0 0 var(--teal)}
-.tp .pid{color:var(--teal);margin-right:6px}
+.tp .proc{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.tp .proc.active{border-color:var(--teal);box-shadow:inset 4px 0 0 var(--teal)}
+.tp .pid{color:var(--brand);margin-right:6px}
 .tp .cmd{font-size:12px;color:var(--muted);margin-top:3px;word-break:break-all}
+
+/* workload switches */
 .tp .workload{padding:12px 0;border-top:1px solid var(--line)}
 .tp .workload:first-of-type{border-top:0}
 .tp .switch{display:flex;gap:12px;align-items:flex-start;cursor:pointer}
 .tp .switch input{position:absolute;opacity:0}
-.tp .track{flex:none;width:38px;height:22px;border-radius:11px;background:#B4BDC6;position:relative;transition:background .15s;margin-top:2px}
-.tp .track::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
-.tp .switch input:checked + .track::after{transform:translateX(16px)}
-.tp .switch input:focus-visible + .track{outline:2px solid var(--teal);outline-offset:2px}
+.tp .track{flex:none;width:40px;height:23px;border-radius:12px;background:#B4BAD6;position:relative;transition:background .15s;margin-top:2px}
+.tp.dark .track{background:#4A5088}
+.tp .track::after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.tp .switch input:checked + .track::after{transform:translateX(17px)}
+.tp .switch input:focus-visible + .track{outline:2px solid var(--brand);outline-offset:2px}
 .tp .wl-text{display:flex;flex-direction:column}
 .tp .wl-text .hint{margin:0}
-.tp .intensity{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted);margin:8px 0 0 50px}
-.tp .intensity input{flex:1;max-width:200px}
+.tp .intensity{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted);margin:8px 0 0 52px}
+.tp .intensity input{flex:1;max-width:200px;accent-color:var(--brand)}
+
+/* metrics */
 .tp .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:10px}
-.tp .metric{padding:12px;border:1px solid var(--line);border-radius:4px;background:#fff}
-.tp .metric-alert{border-color:var(--amber);box-shadow:inset 0 3px 0 var(--amber)}
+.tp .metric{padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.tp .metric-alert{border-color:var(--amber);box-shadow:inset 0 4px 0 var(--amber)}
 .tp .metric-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
 .tp .metric-label{font-size:13px;color:var(--muted)}
-.tp .metric-value{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.tp .metric-value{font-size:28px;font-weight:600;font-variant-numeric:tabular-nums}
 .tp .metric-value small{font-size:13px;color:var(--muted);font-weight:400}
 .tp .spark{width:100%;height:56px;display:block}
 .tp .threshold{stroke:var(--amber);stroke-width:1;stroke-dasharray:4 3}
-.tp .badge{background:var(--amber);color:#fff;font-size:12px;padding:5px 10px;border-radius:4px}
-.tp .tabs{display:flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
-.tp .tab{padding:7px 12px;border:0;background:#fff;font:inherit;font-size:13px;cursor:pointer;color:var(--muted)}
-.tp .tab.on{background:var(--ink);color:#fff}
+.tp .badge{background:var(--amber);color:#fff;font-size:12px;font-weight:500;padding:5px 11px;border-radius:999px}
+.tp.dark .badge{color:#10132B}
+
+/* stacks */
+.tp .tabs{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.tp .tab{padding:7px 13px;border:0;background:var(--card);font:inherit;font-size:13px;cursor:pointer;color:var(--muted)}
+.tp .tab.on{background:var(--brand);color:#fff}
+.tp.dark .tab.on{color:#10132B}
 .tp .stacks{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-top:12px}
-.tp .stack{border:1px solid var(--line);border-radius:4px;background:#fff}
-.tp .stack-name{padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
+.tp .stack{border:1px solid var(--line);border-radius:10px;background:var(--card);overflow:hidden}
+.tp .stack-name{padding:9px 12px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600;background:var(--panel)}
 .tp .stack pre{margin:0;padding:10px 12px;font-size:12px;line-height:1.7;overflow-x:auto}
 .tp .frame{white-space:pre}
-.tp .frame.hot{color:var(--red);font-weight:500}
+.tp .frame.hot{color:var(--red);font-weight:500;background:rgba(192,57,43,.1);margin:0 -12px;padding:0 12px}
+
 @media (max-width:860px){.tp .grid{grid-template-columns:1fr}.tp .metrics{grid-template-columns:1fr}.tp{padding:14px}}
-@media (prefers-reduced-motion:reduce){.tp *{transition:none!important}}
+@media (prefers-reduced-motion:reduce){.tp *{transition:none!important;animation:none!important}}
 `;
